@@ -1,0 +1,176 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require 'net/http'
+require 'uri'
+require 'fileutils'
+
+# Ableton Live 用リモートスクリプトのインストーラー
+class AbletonRemoteScriptInstaller
+  # プロジェクトルートディレクトリ
+  PROJECT_ROOT = File.expand_path('..', __dir__)
+
+  # ダウンロード元URL
+  SOURCE_URL = 'https://raw.githubusercontent.com/ahujasid/ableton-mcp/main/AbletonMCP_Remote_Script/__init__.py'
+
+  # 定数メッセージ群
+  module Messages
+    # MIDI Remote Scripts ディレクトリが見つからない場合のエラーメッセージ
+    NOT_FOUND = <<~MSG
+      MIDI Remote Scripts ディレクトリが見つかりませんでした。
+      以下のパスを確認してください:
+
+        1. ~/Music/Ableton/User Library/Remote Scripts/
+        2. /Applications/Ableton Live *Suite.app/Contents/App-Resources/MIDI Remote Scripts/
+        3. ~/Library/Preferences/Ableton/Live */User Remote Scripts/
+
+      Ableton Live がインストールされているか確認してください。
+    MSG
+
+    # セットアップガイドテキスト
+    SETUP_GUIDE = <<~GUIDE
+
+      ===================================
+      インストール完了
+      ===================================
+
+      次の手順で Ableton Live の設定を行ってください:
+
+      1. Ableton Live を起動（既に起動中の場合は再起動）
+      2. Settings/Preferences を開く
+      3. Link, Tempo & MIDI タブを選択
+      4. Control Surface ドロップダウンから「AbletonMCP」を選択
+      5. Input / Output は「None」のまま
+
+      設定完了後、MCP サーバー経由で Ableton Live を操作できます。
+    GUIDE
+  end
+
+  include Messages
+
+  def self.call
+    new.call
+  end
+
+  # メイン処理: ダウンロード -> 検出 -> インストール -> ガイド表示
+  def call
+    source_path = download_remote_script
+    remote_scripts_dir = detect_midi_remote_scripts_dir
+    install_script(source_path, remote_scripts_dir)
+    puts SETUP_GUIDE
+  rescue StandardError => e
+    abort "予期しないエラーが発生しました: #{e.message}"
+  end
+
+  private
+
+  # GitHub からリモートスクリプトファイルをダウンロードする
+  def download_remote_script
+    dest_path = prepare_download_dest
+    puts 'リモートスクリプトをダウンロード中...'
+    response = fetch_with_redirects(URI.parse(SOURCE_URL))
+    save_response(response, dest_path)
+    dest_path
+  rescue StandardError => e
+    abort "ダウンロード中にエラーが発生しました: #{e.message}"
+  end
+
+  # ダウンロード先のパスを準備する
+  def prepare_download_dest
+    dest_dir = File.join(PROJECT_ROOT, 'tmp', 'AbletonMCP')
+    FileUtils.mkdir_p(dest_dir)
+    File.join(dest_dir, '__init__.py')
+  end
+
+  # レスポンスをファイルに保存する
+  def save_response(response, dest_path)
+    abort "ダウンロードに失敗しました（HTTPステータス: #{response.code}）" unless response.is_a?(Net::HTTPSuccess)
+
+    File.write(dest_path, response.body)
+    puts "ダウンロード完了: #{dest_path}"
+  end
+
+  # リダイレクトを追跡して HTTP GET リクエストを実行する（最大5回）
+  def fetch_with_redirects(uri, limit = 5)
+    abort 'リダイレクトが多すぎます' if limit <= 0
+
+    response = Net::HTTP.get_response(uri)
+    return response unless response.is_a?(Net::HTTPRedirection)
+
+    fetch_with_redirects(URI.parse(response['location']), limit - 1)
+  end
+
+  # MIDI Remote Scripts ディレクトリを検出する（フォールバック順序に従う）
+  def detect_midi_remote_scripts_dir
+    detect_user_library_dir ||
+      detect_app_bundle_dir ||
+      detect_user_remote_scripts_dir ||
+      abort(NOT_FOUND)
+  end
+
+  # User Library 内の Remote Scripts ディレクトリを検出する
+  def detect_user_library_dir
+    user_library = File.expand_path('~/Music/Ableton/User Library')
+    return unless Dir.exist?(user_library)
+
+    remote_scripts = File.join(user_library, 'Remote Scripts')
+    FileUtils.mkdir_p(remote_scripts) unless Dir.exist?(remote_scripts)
+    puts '検出: User Library Remote Scripts'
+    remote_scripts
+  end
+
+  # App Bundle 内の MIDI Remote Scripts ディレクトリを検出する
+  def detect_app_bundle_dir
+    matches = Dir.glob('/Applications/Ableton Live *Suite.app/Contents/App-Resources/MIDI Remote Scripts/')
+    return if matches.empty?
+
+    puts '検出: App Bundle MIDI Remote Scripts'
+    matches.max
+  end
+
+  # ユーザー設定内の User Remote Scripts ディレクトリを検出する
+  def detect_user_remote_scripts_dir
+    matches = Dir.glob(File.expand_path('~/Library/Preferences/Ableton/Live */User Remote Scripts/'))
+    return if matches.empty?
+
+    puts '検出: User Remote Scripts'
+    matches.max
+  end
+
+  # ファイルをインストール先にコピーする
+  def install_script(source_path, remote_scripts_dir)
+    dest_path = build_install_dest(remote_scripts_dir)
+    confirm_overwrite?(dest_path)
+    FileUtils.cp(source_path, dest_path)
+    puts "インストール完了: #{dest_path}"
+    cleanup_tmp
+  rescue Errno::EACCES => e
+    abort "ファイルのコピーに失敗しました。アクセス権限を確認してください: #{e.message}"
+  end
+
+  # インストール先のパスを構築する
+  def build_install_dest(remote_scripts_dir)
+    dest_dir = File.join(remote_scripts_dir, 'AbletonMCP')
+    FileUtils.mkdir_p(dest_dir)
+    File.join(dest_dir, '__init__.py')
+  end
+
+  # 既存ファイルの上書きを確認する
+  def confirm_overwrite?(dest_path)
+    return true unless File.exist?(dest_path)
+
+    print 'AbletonMCP/__init__.py は既に存在します。上書きしますか？ (y/N): '
+    answer = $stdin.gets&.strip
+    abort 'インストールを中止しました。' unless answer&.match?(/\A[yY]\z/)
+    true
+  end
+
+  # 一時ファイルを削除する
+  def cleanup_tmp
+    tmp_dir = File.join(PROJECT_ROOT, 'tmp', 'AbletonMCP')
+    FileUtils.rm_rf(tmp_dir)
+    puts '一時ファイルを削除しました。'
+  end
+end
+
+AbletonRemoteScriptInstaller.call
