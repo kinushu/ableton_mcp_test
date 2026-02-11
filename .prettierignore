@@ -1,0 +1,11 @@
+
+/log/*
+/tmp/*
+
+.sass-cache
+.bundle
+.vscode
+/vendor/
+/node_modules/
+
+/coverage

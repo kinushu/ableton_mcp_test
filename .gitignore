@@ -1,0 +1,32 @@
+### https://raw.github.com/github/gitignore/fceac113a3a20e00718d6317e468eec27f6e2d99/Global/OSX.gitignore
+
+.DS_Store
+.AppleDouble
+.LSOverride
+
+### https://raw.github.com/github/gitignore/fceac113a3a20e00718d6317e468eec27f6e2d99/Global/Linux.gitignore
+
+*~
+
+# Linux trash folder which might appear on any partition or disk
+
+
+####### add
+
+*.local.*
+
+tmp/*
+!tmp/.keep
+log/*
+!log/.keep
+
+node_modules/
+.trash
+.cache
+*.bak
+*.swp
+
+.idea
+
+
+
